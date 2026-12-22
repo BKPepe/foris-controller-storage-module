@@ -1,0 +1,15 @@
+# Runs after 10-mount, where block-mount mounts and unmounts the drive
+
+. /usr/libexec/srv_functions.sh
+
+case "$ACTION-$(srv_state 1)" in
+    remove-mounted)
+        srv_is_mounted || srv_lost
+        ;;
+    add-lost)
+        uuid="$(uci -q get storage.srv.uuid)"
+        [ -n "$uuid" ] || return 0
+        [ "$(blkid -c /dev/null -s UUID -o value "/dev/$DEVNAME")" = "$uuid" ] || return 0
+        srv_background srv_after_add
+        ;;
+esac

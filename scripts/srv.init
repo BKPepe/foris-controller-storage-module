@@ -9,16 +9,26 @@ status() {
 
 die() {
     create_notification -s error "$1"
-    if ! grep -q '^[^[:blank:]]\+[[:blank:]]\+/srv[[:blank:]]' /proc/mounts && [ -d /srv ]; then
-       mount -t tmpfs -o size=50M none /srv
+    srv_ram_on
+    if srv_is_mounted; then
+        srv_set_mounted
+    else
+        srv_set_lost
     fi
     exit 1
 }
 
 start() {
+    . /usr/libexec/srv_functions.sh
+    # Hotplug can start it again when the drive comes late
+    exec 9> /var/lock/storage_srv_start
+    flock 9
     config_load storage
 
+    local type options subvol
     config_get UUID srv uuid
+    config_get subvol srv subvolume '@'
+    srv_check_fstab "$UUID" "$subvol"
     [ -n "$UUID" ] || exit 0
     config_get OLD_UUID srv old_uuid
     DEV=""
@@ -36,6 +46,11 @@ start() {
         sleep 1
         i="$(expr $i + 1)"
     done
+    if [ -z "$DEV" ]; then
+        # From now on hotplug waits for the drive, so look for the last time
+        srv_set_lost
+        DEV="$(blkid -U "$UUID")"
+    fi
     [ -n "$DEV" ] || die "Can't find disk that has $UUID uuid."
 
     # Symlink workaround
@@ -45,16 +60,20 @@ start() {
         mkdir -p /srv
     fi
 
-    # Mount it
-    btrfs device scan --all-devices
-    if [ "$(blkid "$DEV" -s TYPE -o value)" = ext4 ]; then
-        mount -t ext4 -o noatime "$DEV" /srv \
-            || die "Can't mount $DEV as /srv."
+    # Mount it, if block-mount did not do it already
+    type="$(blkid "$DEV" -s TYPE -o value)"
+    options=noatime
+    if [ "$type" = ext4 ]; then
         create_notification -s error "Your srv is ext4, you should convert to btrfs to enjoy all features."
     else
-        local subvol
-        config_get subvol srv subvolume '@'
-        mount -t btrfs -o "subvol=${subvol},noatime" "$DEV" /srv \
+        type=btrfs
+        options="subvol=${subvol},noatime"
+    fi
+    if ! srv_is_mounted_drive "$UUID" "$subvol"; then
+        srv_ram_on
+        [ "$type" = ext4 ] || srv_scan_drives "$UUID"
+        mount -t "$type" -o "$options" "$DEV" /srv \
+            || srv_is_mounted_drive "$UUID" "$subvol" \
             || die "Can't mount device $DEV as /srv for data storage."
     fi
 
@@ -72,6 +91,8 @@ start() {
 
     # We are done if there is nothing to migrate
     if [ -z "$OLD_DEV" ] && [ -z "$link_tgt" ]; then
+        srv_set_fstab "$UUID" "$options"
+        srv_set_mounted
         exit 0
     fi
 
@@ -109,6 +130,8 @@ start() {
     rmdir /tmp/old-srv 2> /dev/null || true
     uci set storage.srv.old_uuid=""
     uci commit storage.srv.old_uuid
+    srv_set_fstab "$UUID" "$options"
+    srv_set_mounted
     if [ -n "$link_tgt" ]; then
         create_notification -s error "Your /srv was symlink. It might not have been migrated fully. Check what was left in $link_tgt and migrate it manually."
     else
@@ -117,7 +140,9 @@ start() {
 }
 
 stop() {
-    umount -fl /srv
+    # Unmounted with other drives at the end of shutdown. An update of the
+    # package calls this too and /srv has to stay mounted then.
+    true
 }
 
 restart() {

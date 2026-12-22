@@ -1,0 +1,11 @@
+# Runs before 10-mount, where block-mount mounts the drive
+
+[ "$ACTION" = add ] || return 0
+. /usr/libexec/srv_functions.sh
+
+uuid="$(srv_fstab_uuid)" || return 0
+! srv_is_mounted || return 0
+[ "$(blkid -c /dev/null -s UUID -o value "/dev/$DEVNAME")" = "$uuid" ] || return 0
+
+srv_ram_on
+srv_scan_drives "$uuid"
