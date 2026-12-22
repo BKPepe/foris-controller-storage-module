@@ -145,6 +145,14 @@ srv_holders() {
         | sort -u | xargs
 }
 
+# Services with files on /srv, listed in /etc/config/storage
+srv_services() {
+    local service
+    for service in $(uci -q get storage.srv.service); do
+        "/etc/init.d/$service" enabled 2> /dev/null && "/etc/init.d/$service" "$1"
+    done
+}
+
 # Programs that decide by the state of /srv
 srv_changed() {
     /usr/libexec/lighttpd_srv_setting.sh > /dev/null 2>&1
@@ -171,6 +179,7 @@ srv_lost() {
 srv_after_lost() {
     create_notification -s error "The drive with /srv was disconnected. Until it is back, /srv is empty and what is saved there will be lost."
     srv_changed
+    srv_services stop
 }
 
 # The drive is connected again and block-mount mounted it, if it could
@@ -191,6 +200,7 @@ srv_after_add() {
     fi
 
     srv_set_mounted
+    srv_services restart
     srv_changed
     holders="$(srv_holders "$ram")"
     if [ -z "$holders" ]; then

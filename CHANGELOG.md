@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - hotplug scripts for /srv: notifications when the drive disappears and comes back, a RAM disk in the
   meantime and mounting of btrfs with more drives
+- option `service` in /etc/config/storage: services which are stopped when the drive disappears and
+  started when it is back
 
 ## [1.1.0] - 2026-07-02
 ### Added
